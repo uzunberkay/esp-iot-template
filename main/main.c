@@ -12,7 +12,7 @@
 #include"esp_wifi.h"
 #include"esp_netif.h"
 #include"esp_event.h"
-
+ #include "nvs_flash.h"
 #define TASK1_TAG   "TASK1"
 #define TASK2_TAG   "TASK2"
 #define EEPROM_TAG "EEPROM_TASK"
@@ -34,7 +34,7 @@
 #define NUM_SSIDS (2)
 #define MAX_AP_COUNT 2
 static const char* wifi_tag = "WIFI_SCANNER";
-const char*  target_ssids[NUM_SSIDS] = {"AP","ESP32-AP-2"};
+const char*  target_ssids[NUM_SSIDS] = {"SUPERONLINE_Wi-Fi_3GSZ","ESP32-AP-2"};
 
 
 
@@ -246,7 +246,10 @@ void network_task(void* vpParameter)
 
         // vTaskDelay(pdMS_TO_TICKS(10000));
         
+       
 
+        // app_main içinde, WiFi init'ten ÖNCE:
+        
 
    // NOTE: wifi 
    //  scan set scan config
@@ -266,7 +269,7 @@ void network_task(void* vpParameter)
             {
                 ESP_LOGI(wifi_tag,"SSID found! :%s Connecting to the network...",target_ssids[ssid_index]);
             }else{
-                ESP_LOGI(wifi_tag,"SSID not found! Scanning again...");
+                ESP_LOGI(wifi_tag,"SSID not found! :%s Connecting to the network...",target_ssids[ssid_index]);
 
             }
         }else{
@@ -283,7 +286,12 @@ void network_task(void* vpParameter)
 void app_main(void)
 {
 
-
+    esp_err_t ret = nvs_flash_init();
+if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    ret = nvs_flash_init();
+}
+ESP_ERROR_CHECK(ret);
     // NOTE: Create a semaphore to synchronize access to the i2c
     // ÖNEMLİ: Semaphore'u task'lardan ÖNCE oluşturmalıyız!
     i2c_semaphore = xSemaphoreCreateMutex();
