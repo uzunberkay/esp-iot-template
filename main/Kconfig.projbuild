@@ -20,10 +20,10 @@ menu "IOT Akamedi Custom Menu"
             Sensor stack size
     config NETWORK_STACK_SIZE  
         int "Network stack size"
-        default 2048
-        range 1024 8192 
+        default 8192
+        range 1024 16384 
         help 
-            Sensor stack size
+            Network task stack size (MQTT icin en az 4096 onerili).
     config EEPROM_TASK_PRIO
         int "EEPROM task prio"
         default  5
@@ -55,6 +55,17 @@ menu "IOT Akamedi Custom Menu"
         range 1 20
         help
             WiFi baglanti denemesi sayisi.
-            
-               
+
+    config MQTT_BROKER_URI
+        string "MQTT Broker URI"
+        default "mqtt://192.168.1.4:1883"
+        help
+            MQTT broker adresi (ornek: mqtt://IP:PORT).
+
+    config MQTT_TOPIC
+        string "MQTT Topic"
+        default "esp32/status"
+        help
+            Mesajlarin yayinlanacagi varsayilan MQTT topic.
+
 endmenu

@@ -1,7 +1,8 @@
 # ESP32 WiFi Station Projesi
 
 ESP-IDF v5.5.2 tabanli, moduler yapida bir WiFi STA (Station) uygulamasi.
-Cihaz belirlenen WiFi agina baglanir ve aldigi IP adresini seri port uzerinden loglar.
+Cihaz belirlenen WiFi agina baglanir, IP adresini loglar ve
+MQTT broker'a mesaj gonderir.
 
 ## Donanim
 
@@ -25,6 +26,8 @@ wifi_scanner/
     ├── main.c                # Uygulama giris noktasi (app_main)
     ├── wifi_manager.h        # WiFi modulu public API
     ├── wifi_manager.c        # WiFi modulu implementasyonu
+    ├── mqtt_manager.h        # MQTT modulu public API
+    ├── mqtt_manager.c        # MQTT modulu implementasyonu
     ├── system_info.h         # Sistem bilgisi modulu public API
     └── system_info.c         # Sistem bilgisi implementasyonu
 ```
@@ -50,6 +53,20 @@ WiFi STA modunda bir aga baglanmayi yonetir.
 - `wifi_event_handler()` — WiFi ve IP olaylarini isleyen callback
 - FreeRTOS EventGroup ile senkronizasyon
 - Otomatik yeniden baglanti (retry) mekanizmasi
+
+### mqtt_manager (.h / .c) — MQTT Istemci Yoneticisi
+
+MQTT broker'a baglanti ve mesaj yayinlama (publish) islemlerini yonetir.
+
+| Fonksiyon                | Gorev                                               |
+|--------------------------|-----------------------------------------------------|
+| `mqtt_manager_init()`    | MQTT istemcisini olusturur ve broker'a baglanir      |
+| `mqtt_manager_publish()` | Belirtilen topic'e QoS 1 ile mesaj yayinlar         |
+
+**Dahili bilesenler:**
+- `mqtt_event_handler()` — MQTT olaylarini (connect, disconnect, publish, error) isleyen callback
+- FreeRTOS EventGroup ile baglanti senkronizasyonu
+- 10 saniye baglanti zaman asimi
 
 ### system_info (.h / .c) — Sistem Bilgisi
 
@@ -190,10 +207,48 @@ uzerinden asagidaki olaylar sirasiyla olusur:
                                         [wifi_manager_connect() --> ESP_FAIL]
 ```
 
-### Adim 5 — Sistem Bilgisi Loglama
+### Adim 5 — MQTT Broker Baglantisi ve Mesaj Gonderimi
 
-WiFi baglanti isleminden sonra (basarili veya basarisiz), `app_main()`
-sistem bilgilerini loglar:
+WiFi baglantisi basarili olduysa, `app_main()` MQTT islemlerini baslatir:
+
+```
+app_main() devam ediyor (WiFi basarili)...
+    |
+    |-- mqtt_manager_init("mqtt://192.168.1.4:1883")
+    |       |
+    |       |-- [1] xEventGroupCreate()
+    |       |       '-- Sonuc: MQTT_CONNECTED_BIT icin EventGroup hazir
+    |       |
+    |       |-- [2] esp_mqtt_client_init(&mqtt_cfg)
+    |       |       '-- Sonuc: MQTT istemci nesnesi olusturuldu
+    |       |
+    |       |-- [3] esp_mqtt_client_register_event()
+    |       |       '-- Sonuc: mqtt_event_handler tum MQTT olaylarina baglandi
+    |       |
+    |       |-- [4] esp_mqtt_client_start()
+    |       |       '-- Sonuc: TCP baglantisi baslatildi
+    |       |       '-- Bu noktada MQTT_EVENT_CONNECTED olayi beklenir
+    |       |
+    |       '-- [5] xEventGroupWaitBits(..., 10 saniye timeout)
+    |               |
+    |               +-- [BASARILI] --> MQTT_CONNECTED_BIT set edildi
+    |               |                   '-- return ESP_OK
+    |               |
+    |               '-- [TIMEOUT]  --> 10 saniye icerisinde baglanamadi
+    |                                   '-- return ESP_FAIL
+    |
+    '-- mqtt_manager_publish("esp32/status", "Merhaba! ESP32 MQTT ...")
+            |
+            |-- esp_mqtt_client_publish(client, topic, data, 0, qos=1, retain=0)
+            |       '-- Mesaj broker'a QoS 1 ile gonderilir
+            |
+            '-- [MQTT_EVENT_PUBLISHED] --> mqtt_event_handler loglar:
+                    "Mesaj yayinlandi, msg_id=X"
+```
+
+### Adim 6 — Sistem Bilgisi Loglama
+
+MQTT islemlerinden sonra `app_main()` sistem bilgilerini loglar:
 
 ```
 app_main() devam ediyor...
@@ -208,7 +263,7 @@ app_main() devam ediyor...
             '-- Log: "Toplam RAM: 298 KB, Bos RAM: 231 KB"
 ```
 
-### Adim 6 — app_main() Sona Erer
+### Adim 7 — app_main() Sona Erer
 
 `app_main()` fonksiyonu return eder. Ancak bu, uygulamanin
 bittigini anlamina gelmez:
@@ -216,6 +271,7 @@ bittigini anlamina gelmez:
 - FreeRTOS scheduler calismaya devam eder.
 - WiFi baglantisi aktif kalir.
 - WiFi event handler arka planda dinlemeye devam eder.
+- MQTT istemcisi aktif kalir (broker ile keep-alive).
 - Baglanti koparsa, otomatik retry mekanizmasi tekrar devreye girer.
 
 ## Ornek Seri Cikti
@@ -231,8 +287,14 @@ I (2350) esp_netif_handlers: sta ip: 192.168.1.12, mask: 255.255.255.0, gw: 192.
 I (2350) WIFI_MANAGER: IP adresi alindi: 192.168.1.12
 I (2350) WIFI_MANAGER: WiFi agina basariyla baglandi: SUPERONLINE_Wi-Fi_3GSZ
 I (2350) APP_MAIN: WiFi baglantisi basarili!
-E (2360) FLASH_INFO: Flash boyutu: 2 MB
-W (2360) RAM_INFO: Toplam RAM: 298 KB, Bos RAM: 231 KB
+I (2360) MQTT_MANAGER: MQTT istemci baslatildi, broker: mqtt://192.168.1.4:1883
+I (2450) MQTT_MANAGER: MQTT broker'a baglandi.
+I (2450) MQTT_MANAGER: MQTT broker'a basariyla baglandi: mqtt://192.168.1.4:1883
+I (2450) APP_MAIN: MQTT baglantisi basarili!
+I (2460) MQTT_MANAGER: Mesaj kuyruga alindi, topic: esp32/status, msg_id: 1
+I (2470) MQTT_MANAGER: Mesaj yayinlandi, msg_id=1
+E (2480) FLASH_INFO: Flash boyutu: 2 MB
+W (2480) RAM_INFO: Toplam RAM: 298 KB, Bos RAM: 231 KB
 ```
 
 ## Kconfig Ayarlari (menuconfig)
@@ -244,6 +306,8 @@ W (2360) RAM_INFO: Toplam RAM: 298 KB, Bos RAM: 231 KB
 | `CONFIG_WIFI_SSID`        | `SUPERONLINE_Wi-Fi_3GSZ`  | Baglanilacak WiFi ag adi        |
 | `CONFIG_WIFI_PASSWORD`    | `QKNDyEzDh9tY`            | WiFi ag sifresi                 |
 | `CONFIG_WIFI_MAX_RETRY`   | `5`                        | Maksimum yeniden baglanti sayisi|
+| `CONFIG_MQTT_BROKER_URI`  | `mqtt://192.168.1.4:1883` | MQTT broker adresi              |
+| `CONFIG_MQTT_TOPIC`       | `esp32/status`             | Varsayilan MQTT topic           |
 | `CONFIG_NETWORK_TASK_PRIO`| `6`                        | Network task onceligi           |
 | `CONFIG_NETWORK_STACK_SIZE`| `2048`                    | Network task stack boyutu       |
 

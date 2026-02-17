@@ -1,0 +1,144 @@
+/**
+ * @file mqtt_manager.c
+ * @brief MQTT istemci yonetim modulu implementasyonu.
+ *
+ * ESP-IDF esp_mqtt kutuphanesi ile MQTT broker'a baglanti,
+ * event handling ve mesaj yayinlama (publish) islemlerini icerir.
+ */
+
+#include "mqtt_manager.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+#include "mqtt_client.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+
+/** @brief Log mesajlari icin kullanilan etiket. */
+static const char *TAG = "MQTT_MANAGER";
+
+/** @brief MQTT broker'a basariyla baglandi. */
+#define MQTT_CONNECTED_BIT BIT0
+
+/** @brief MQTT baglantisi basarisiz oldu. */
+#define MQTT_FAIL_BIT      BIT1
+
+/** @brief Baglanti durumu sinyalleri icin FreeRTOS Event Group. */
+static EventGroupHandle_t s_mqtt_event_group;
+
+/** @brief MQTT istemci handle'i (publish islemleri icin saklanir). */
+static esp_mqtt_client_handle_t s_mqtt_client = NULL;
+
+/**
+ * @brief MQTT olaylarini isleyen event handler.
+ *
+ * Asagidaki olaylari yakalar ve isler:
+ * - @c MQTT_EVENT_CONNECTED: Broker'a baglanildiginda sinyal gonderir.
+ * - @c MQTT_EVENT_DISCONNECTED: Baglanti kopmasini loglar.
+ * - @c MQTT_EVENT_ERROR: Hata durumlarini loglar.
+ * - @c MQTT_EVENT_PUBLISHED: Mesaj basariyla yayinlandiginda loglar.
+ *
+ * @param[in] handler_args Kullanici verisi (kullanilmiyor).
+ * @param[in] base         Olay tabani (MQTT_EVENTS).
+ * @param[in] event_id     Olay kimlik numarasi.
+ * @param[in] event_data   MQTT olayina ozel veri yapisi isaretcisi.
+ */
+static void mqtt_event_handler(void *handler_args,
+                               esp_event_base_t base,
+                               int32_t event_id,
+                               void *event_data)
+{
+    esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
+
+    switch (event_id) {
+    case MQTT_EVENT_CONNECTED:
+        ESP_LOGI(TAG, "MQTT broker'a baglandi.");
+        xEventGroupSetBits(s_mqtt_event_group, MQTT_CONNECTED_BIT);
+        break;
+
+    case MQTT_EVENT_DISCONNECTED:
+        ESP_LOGW(TAG, "MQTT broker baglantisi kesildi.");
+        break;
+
+    case MQTT_EVENT_PUBLISHED:
+        ESP_LOGI(TAG, "Mesaj yayinlandi, msg_id=%d", event->msg_id);
+        break;
+
+    case MQTT_EVENT_ERROR:
+        ESP_LOGE(TAG, "MQTT hatasi olustu.");
+        if (event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+            ESP_LOGE(TAG, "TCP transport hatasi: 0x%x",
+                     event->error_handle->esp_tls_last_esp_err);
+        }
+        break;
+
+    default:
+        ESP_LOGD(TAG, "MQTT olay id: %d", (int)event_id);
+        break;
+    }
+}
+
+/**
+ * @brief MQTT istemcisini baslatir ve broker'a baglanir.
+ * @see mqtt_manager.h dosyasindaki detayli aciklama.
+ */
+esp_err_t mqtt_manager_init(const char *broker_uri)
+{
+    s_mqtt_event_group = xEventGroupCreate();
+
+    esp_mqtt_client_config_t mqtt_cfg = {
+        .broker.address.uri = broker_uri,
+    };
+
+    s_mqtt_client = esp_mqtt_client_init(&mqtt_cfg);
+    if (s_mqtt_client == NULL) {
+        ESP_LOGE(TAG, "MQTT istemci olusturulamadi!");
+        return ESP_FAIL;
+    }
+
+    /* Event handler kaydini yap */
+    ESP_ERROR_CHECK(esp_mqtt_client_register_event(
+        s_mqtt_client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL));
+
+    /* MQTT istemcisini baslat */
+    ESP_ERROR_CHECK(esp_mqtt_client_start(s_mqtt_client));
+    ESP_LOGI(TAG, "MQTT istemci baslatildi, broker: %s", broker_uri);
+
+    /* Baglanti sonucunu bekle (maks 10 saniye) */
+    EventBits_t bits = xEventGroupWaitBits(
+        s_mqtt_event_group,
+        MQTT_CONNECTED_BIT | MQTT_FAIL_BIT,
+        pdFALSE,
+        pdFALSE,
+        pdMS_TO_TICKS(10000));
+
+    if (bits & MQTT_CONNECTED_BIT) {
+        ESP_LOGI(TAG, "MQTT broker'a basariyla baglandi: %s", broker_uri);
+        return ESP_OK;
+    }
+
+    ESP_LOGE(TAG, "MQTT broker'a baglanma zaman asimina ugradi: %s", broker_uri);
+    return ESP_FAIL;
+}
+
+/**
+ * @brief Belirtilen topic'e bir MQTT mesaji yayinlar.
+ * @see mqtt_manager.h dosyasindaki detayli aciklama.
+ */
+esp_err_t mqtt_manager_publish(const char *topic, const char *data)
+{
+    if (s_mqtt_client == NULL) {
+        ESP_LOGE(TAG, "MQTT istemci baslatilmamis!");
+        return ESP_FAIL;
+    }
+
+    int msg_id = esp_mqtt_client_publish(s_mqtt_client, topic, data, 0, 1, 0);
+    if (msg_id < 0) {
+        ESP_LOGE(TAG, "Mesaj gonderilemedi, topic: %s", topic);
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "Mesaj kuyruga alindi, topic: %s, msg_id: %d", topic, msg_id);
+    return ESP_OK;
+}
