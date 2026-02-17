@@ -34,7 +34,27 @@ menu "IOT Akamedi Custom Menu"
         int "EEPROM Stack size"
         default 2048
         range 1024 8192
-        help  EEPROM TASK'inin stack size'ini belirler.
+        help
+            EEPROM TASK stack size belirler.
+
+    config WIFI_SSID
+        string "WiFi SSID"
+        default "SUPERONLINE_Wi-Fi_3GSZ"
+        help
+            Baglanilacak WiFi aginin SSID'si.
+
+    config WIFI_PASSWORD
+        string "WiFi Password"
+        default "QKNDyEzDh9tY"
+        help
+            Baglanilacak WiFi aginin sifresi.
+
+    config WIFI_MAX_RETRY
+        int "WiFi Max Retry"
+        default 5
+        range 1 20
+        help
+            WiFi baglanti denemesi sayisi.
             
                
 endmenu
