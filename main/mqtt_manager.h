@@ -43,4 +43,17 @@ esp_err_t mqtt_manager_init(const char *broker_uri);
  */
 esp_err_t mqtt_manager_publish(const char *topic, const char *data);
 
+/**
+ * @brief Belirtilen topic'e abone olur (subscribe).
+ *
+ * QoS 1 seviyesinde subscribe yapar.
+ *
+ * @param[in] topic Abone olunacak MQTT topic'i.
+ *
+ * @return
+ *      - ESP_OK:   Subscribe basariyla kuyruga alindi.
+ *      - ESP_FAIL: Subscribe gonderilemedi.
+ */
+esp_err_t mqtt_manager_subscribe(const char *topic);
+
 #endif /* MQTT_MANAGER_H */

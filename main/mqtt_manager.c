@@ -65,6 +65,17 @@ static void mqtt_event_handler(void *handler_args,
         ESP_LOGI(TAG, "Mesaj yayinlandi, msg_id=%d", event->msg_id);
         break;
 
+    case MQTT_EVENT_SUBSCRIBED:
+        ESP_LOGI(TAG, "Topic'e abone olundu, msg_id=%d", event->msg_id);
+        break;
+
+    case MQTT_EVENT_DATA:
+        ESP_LOGI(TAG, "Mesaj alindi!");
+        ESP_LOGI(TAG, "  Topic : %.*s", event->topic_len, event->topic);
+        ESP_LOGI(TAG, "  Len  : %d", event->data_len);
+        ESP_LOGI(TAG, "  Data : %.*s", event->data_len, event->data);
+        break;
+
     case MQTT_EVENT_ERROR:
         ESP_LOGE(TAG, "MQTT hatasi olustu.");
         if (event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
@@ -140,5 +151,26 @@ esp_err_t mqtt_manager_publish(const char *topic, const char *data)
     }
 
     ESP_LOGI(TAG, "Mesaj kuyruga alindi, topic: %s, msg_id: %d", topic, msg_id);
+    return ESP_OK;
+}
+
+/**
+ * @brief Belirtilen topic'e abone olur (subscribe).
+ * @see mqtt_manager.h dosyasindaki detayli aciklama.
+ */
+esp_err_t mqtt_manager_subscribe(const char *topic)
+{
+    if (s_mqtt_client == NULL) {
+        ESP_LOGE(TAG, "MQTT istemci baslatilmamis!");
+        return ESP_FAIL;
+    }
+
+    int msg_id = esp_mqtt_client_subscribe(s_mqtt_client, topic, 1);
+    if (msg_id < 0) {
+        ESP_LOGE(TAG, "Subscribe basarisiz, topic: %s", topic);
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "Subscribe kuyruga alindi, topic: %s, msg_id: %d", topic, msg_id);
     return ESP_OK;
 }
