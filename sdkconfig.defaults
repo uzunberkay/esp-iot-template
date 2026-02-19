@@ -1,0 +1,6 @@
+# OTA icin ozel partition tablosu
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# HTTP istemci icin gerekli (OTA firmware indirme)
+CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=n

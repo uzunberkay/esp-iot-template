@@ -15,6 +15,17 @@
 #include "esp_err.h"
 
 /**
+ * @brief MQTT verisi alındiginda cagrilacak callback tipi.
+ *
+ * @param[in] topic     Mesajin geldigi topic (null-terminated degil).
+ * @param[in] topic_len Topic uzunlugu.
+ * @param[in] data      Gelen mesaj verisi (null-terminated degil).
+ * @param[in] data_len  Mesaj verisi uzunlugu.
+ */
+typedef void (*mqtt_data_cb_t)(const char *topic, int topic_len,
+                               const char *data, int data_len);
+
+/**
  * @brief MQTT istemcisini baslatir ve broker'a baglanir.
  *
  * Verilen broker URI'sine gore MQTT istemcisini olusturur,
@@ -55,5 +66,15 @@ esp_err_t mqtt_manager_publish(const char *topic, const char *data);
  *      - ESP_FAIL: Subscribe gonderilemedi.
  */
 esp_err_t mqtt_manager_subscribe(const char *topic);
+
+/**
+ * @brief Gelen MQTT mesajlari icin callback fonksiyonu kaydeder.
+ *
+ * Kaydedilen callback, MQTT_EVENT_DATA olayi her tetiklendiginde
+ * topic ve data bilgileriyle birlikte cagrilir.
+ *
+ * @param[in] callback Kaydedilecek callback fonksiyonu (NULL ile iptal).
+ */
+void mqtt_manager_set_data_callback(mqtt_data_cb_t callback);
 
 #endif /* MQTT_MANAGER_H */

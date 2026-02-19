@@ -8,12 +8,14 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_mac.h"
 #include "wifi_manager.h"
 #include "mqtt_manager.h"
+#include "ota_manager.h"
 #include "system_info.h"
 
 /** @brief Log mesajlari icin kullanilan etiket. */
@@ -22,12 +24,91 @@ static const char *TAG = "APP_MAIN";
 /** @brief Network task log etiketi. */
 static const char *NET_TAG = "NETWORK_TASK";
 
+/** @brief OTA topic'i (MAC tabanli). */
+static char s_ota_topic[64];
+
+/** @brief OTA durum topic'i. */
+static char s_ota_status_topic[64];
+
+/** @brief OTA firmware URL buffer'i. */
+static char s_ota_url[256];
+
+/** @brief OTA isleminin devam edip etmedigini gosteren bayrak. */
+static bool s_ota_in_progress = false;
+
+/**
+ * @brief OTA guncelleme task fonksiyonu.
+ *
+ * Ayri bir FreeRTOS task'inda calisarak MQTT event handler'i
+ * bloklamamasini saglar. OTA basarili olursa cihaz yeniden
+ * baslatilir; basarisiz olursa hata durumunu MQTT'ye yayinlar.
+ *
+ * @param[in] pvParameter Kullanilmiyor.
+ */
+static void ota_task_func(void *pvParameter)
+{
+    mqtt_manager_publish(s_ota_status_topic, "OTA baslatiliyor...");
+
+    esp_err_t ret = ota_manager_start(s_ota_url);
+    if (ret != ESP_OK) {
+        char err_msg[128];
+        snprintf(err_msg, sizeof(err_msg), "OTA basarisiz: %s", esp_err_to_name(ret));
+        mqtt_manager_publish(s_ota_status_topic, err_msg);
+        ESP_LOGE(NET_TAG, "%s", err_msg);
+    }
+
+    s_ota_in_progress = false;
+    vTaskDelete(NULL);
+}
+
+/**
+ * @brief MQTT verisi alındiginda cagrilan callback.
+ *
+ * OTA topic'ine gelen mesajlari yakalar, firmware URL'ini
+ * cikarir ve OTA task'ini baslatir.
+ */
+static void mqtt_data_handler(const char *topic, int topic_len,
+                               const char *data, int data_len)
+{
+    if (topic_len != (int)strlen(s_ota_topic) ||
+        strncmp(topic, s_ota_topic, topic_len) != 0) {
+        return;
+    }
+
+    ESP_LOGI(NET_TAG, "OTA komutu alindi!");
+
+    if (s_ota_in_progress) {
+        ESP_LOGW(NET_TAG, "OTA zaten devam ediyor, yeni istek reddedildi.");
+        return;
+    }
+
+    if (data_len <= 0 || data_len >= (int)sizeof(s_ota_url)) {
+        ESP_LOGE(NET_TAG, "Gecersiz OTA URL uzunlugu: %d", data_len);
+        return;
+    }
+
+    memcpy(s_ota_url, data, data_len);
+    s_ota_url[data_len] = '\0';
+    s_ota_in_progress = true;
+
+    ESP_LOGI(NET_TAG, "OTA task baslatiliyor, URL: %s", s_ota_url);
+
+    BaseType_t result = xTaskCreate(
+        ota_task_func, "ota_task",
+        CONFIG_OTA_TASK_STACK_SIZE, NULL, CONFIG_NETWORK_TASK_PRIO + 1, NULL);
+
+    if (result != pdPASS) {
+        ESP_LOGE(NET_TAG, "OTA task olusturulamadi!");
+        s_ota_in_progress = false;
+    }
+}
+
 /**
  * @brief Network task fonksiyonu.
  *
- * WiFi baglantisi kurulduktan sonra MQTT broker'a baglanir
- * ve her 5 saniyede bir sayac iceren mesaji CONFIG_MQTT_TOPIC
- * uzerine yayinlar. Gonderilen her mesaj loglanir.
+ * WiFi baglantisi kurulduktan sonra MQTT broker'a baglanir,
+ * OTA topic'ine abone olur ve her 5 saniyede bir sayac iceren
+ * mesaji yayinlar.
  *
  * @param[in] pvParameter Kullanilmiyor.
  */
@@ -60,6 +141,14 @@ static const char *NET_TAG = "NETWORK_TASK";
          snprintf(topic_buf, sizeof(topic_buf), "%s", CONFIG_MQTT_TOPIC);
      }
  
+     // OTA topic'lerini olustur
+     snprintf(s_ota_topic, sizeof(s_ota_topic),
+              "ESP32:%02X%02X%02X%02X%02X%02X/ota",
+              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+     snprintf(s_ota_status_topic, sizeof(s_ota_status_topic),
+              "ESP32:%02X%02X%02X%02X%02X%02X/ota/status",
+              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
      // 2) MQTT broker'a baglan
      esp_err_t ret = mqtt_manager_init(CONFIG_MQTT_BROKER_URI);
      if (ret != ESP_OK) {
@@ -83,7 +172,17 @@ static const char *NET_TAG = "NETWORK_TASK";
          ESP_LOGE(NET_TAG, "Subscribe basarisiz -> topic: %s", cmd_topic);
      }
 
-     // 4) Sonsuz dongu: her 5 saniyede MAC tabanli topic'e mesaj gonder
+     // 4) OTA topic'ine subscribe ol ve data callback kaydet
+     mqtt_manager_set_data_callback(mqtt_data_handler);
+
+     sub_ret = mqtt_manager_subscribe(s_ota_topic);
+     if (sub_ret == ESP_OK) {
+         ESP_LOGI(NET_TAG, "OTA subscribe basarili -> topic: %s", s_ota_topic);
+     } else {
+         ESP_LOGE(NET_TAG, "OTA subscribe basarisiz -> topic: %s", s_ota_topic);
+     }
+
+     // 5) Sonsuz dongu: her 5 saniyede MAC tabanli topic'e mesaj gonder
      while (true) {
          msg_counter++;
          snprintf(msg_buf, sizeof(msg_buf),
@@ -120,6 +219,9 @@ static const char *NET_TAG = "NETWORK_TASK";
  */
 void app_main(void)
 {
+    /* OTA rollback korumasi: yeni firmware gecerli olarak isaretlenir */
+    ota_manager_mark_valid();
+
     /* WiFi manager baslatma ve baglanti */
     ESP_ERROR_CHECK(wifi_manager_init());
     esp_err_t ret = wifi_manager_connect(CONFIG_WIFI_SSID, CONFIG_WIFI_PASSWORD);

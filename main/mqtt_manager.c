@@ -30,6 +30,9 @@ static EventGroupHandle_t s_mqtt_event_group;
 /** @brief MQTT istemci handle'i (publish islemleri icin saklanir). */
 static esp_mqtt_client_handle_t s_mqtt_client = NULL;
 
+/** @brief Kullanici tarafindan kaydedilen veri callback'i. */
+static mqtt_data_cb_t s_data_callback = NULL;
+
 /**
  * @brief MQTT olaylarini isleyen event handler.
  *
@@ -72,8 +75,13 @@ static void mqtt_event_handler(void *handler_args,
     case MQTT_EVENT_DATA:
         ESP_LOGI(TAG, "Mesaj alindi!");
         ESP_LOGI(TAG, "  Topic : %.*s", event->topic_len, event->topic);
-        ESP_LOGI(TAG, "  Len  : %d", event->data_len);
-        ESP_LOGI(TAG, "  Data : %.*s", event->data_len, event->data);
+        ESP_LOGI(TAG, "  Len   : %d", event->data_len);
+        ESP_LOGI(TAG, "  Data  : %.*s", event->data_len, event->data);
+
+        if (s_data_callback) {
+            s_data_callback(event->topic, event->topic_len,
+                            event->data, event->data_len);
+        }
         break;
 
     case MQTT_EVENT_ERROR:
@@ -173,4 +181,13 @@ esp_err_t mqtt_manager_subscribe(const char *topic)
 
     ESP_LOGI(TAG, "Subscribe kuyruga alindi, topic: %s, msg_id: %d", topic, msg_id);
     return ESP_OK;
+}
+
+/**
+ * @brief Gelen MQTT mesajlari icin callback kaydeder.
+ * @see mqtt_manager.h dosyasindaki detayli aciklama.
+ */
+void mqtt_manager_set_data_callback(mqtt_data_cb_t callback)
+{
+    s_data_callback = callback;
 }

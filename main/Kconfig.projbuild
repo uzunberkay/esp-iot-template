@@ -68,4 +68,31 @@ menu "IOT Akamedi Custom Menu"
         help
             Mesajlarin yayinlanacagi varsayilan MQTT topic.
 
+    menu "OTA Ayarlari"
+
+        config OTA_BUF_SIZE
+            int "OTA Buffer Size (byte)"
+            default 4096
+            range 1024 16384
+            help
+                Firmware indirirken kullanilacak buffer boyutu.
+                Buyuk buffer daha hizli indirme saglar ancak daha fazla RAM kullanir.
+
+        config OTA_HTTP_TIMEOUT_MS
+            int "OTA HTTP Timeout (ms)"
+            default 10000
+            range 5000 60000
+            help
+                Firmware sunucusuna HTTP baglanti zaman asimi (milisaniye).
+
+        config OTA_TASK_STACK_SIZE
+            int "OTA Task Stack Size"
+            default 8192
+            range 4096 16384
+            help
+                OTA guncelleme task'inin stack boyutu.
+                HTTP + OTA islemleri icin en az 8192 onerilir.
+
+    endmenu
+
 endmenu

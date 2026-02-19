@@ -1,8 +1,9 @@
 # ESP32 WiFi Station Projesi
 
 ESP-IDF v5.5.2 tabanli, moduler yapida bir WiFi STA (Station) uygulamasi.
-Cihaz belirlenen WiFi agina baglanir, IP adresini loglar ve
-MQTT broker'a mesaj gonderir.
+Cihaz belirlenen WiFi agina baglanir, IP adresini loglar,
+MQTT broker'a mesaj gonderir ve **MQTT uzerinden OTA (Over-The-Air)
+firmware guncellemesini** destekler.
 
 ## Donanim
 
@@ -19,6 +20,8 @@ MQTT broker'a mesaj gonderir.
 wifi_scanner/
 ├── CMakeLists.txt            # Kok CMake dosyasi
 ├── sdkconfig                 # ESP-IDF konfigurasyonu
+├── sdkconfig.defaults        # Varsayilan sdkconfig ayarlari
+├── partitions.csv            # OTA destekli ozel partition tablosu
 ├── README.md                 # Bu dosya
 └── main/
     ├── CMakeLists.txt        # Component kaynak dosya listesi
@@ -28,6 +31,8 @@ wifi_scanner/
     ├── wifi_manager.c        # WiFi modulu implementasyonu
     ├── mqtt_manager.h        # MQTT modulu public API
     ├── mqtt_manager.c        # MQTT modulu implementasyonu
+    ├── ota_manager.h         # OTA guncelleme modulu public API
+    ├── ota_manager.c         # OTA guncelleme modulu implementasyonu
     ├── system_info.h         # Sistem bilgisi modulu public API
     └── system_info.c         # Sistem bilgisi implementasyonu
 ```
@@ -58,15 +63,34 @@ WiFi STA modunda bir aga baglanmayi yonetir.
 
 MQTT broker'a baglanti ve mesaj yayinlama (publish) islemlerini yonetir.
 
-| Fonksiyon                | Gorev                                               |
-|--------------------------|-----------------------------------------------------|
-| `mqtt_manager_init()`    | MQTT istemcisini olusturur ve broker'a baglanir      |
-| `mqtt_manager_publish()` | Belirtilen topic'e QoS 1 ile mesaj yayinlar         |
+| Fonksiyon                           | Gorev                                               |
+|-------------------------------------|-----------------------------------------------------|
+| `mqtt_manager_init()`               | MQTT istemcisini olusturur ve broker'a baglanir      |
+| `mqtt_manager_publish()`            | Belirtilen topic'e QoS 1 ile mesaj yayinlar          |
+| `mqtt_manager_subscribe()`          | Belirtilen topic'e abone olur                        |
+| `mqtt_manager_set_data_callback()`  | Gelen mesajlar icin callback fonksiyonu kaydeder     |
 
 **Dahili bilesenler:**
-- `mqtt_event_handler()` — MQTT olaylarini (connect, disconnect, publish, error) isleyen callback
+- `mqtt_event_handler()` — MQTT olaylarini (connect, disconnect, publish, data, error) isleyen callback
 - FreeRTOS EventGroup ile baglanti senkronizasyonu
 - 10 saniye baglanti zaman asimi
+- `mqtt_data_cb_t` callback mekanizmasi ile gelen mesajlari ust katmana iletme
+
+### ota_manager (.h / .c) — OTA Guncelleme Yoneticisi
+
+MQTT uzerinden tetiklenen kablosuz firmware guncellemesini yonetir.
+
+| Fonksiyon                  | Gorev                                                    |
+|----------------------------|----------------------------------------------------------|
+| `ota_manager_start()`      | Verilen URL'den firmware indirip OTA partition'a yazar    |
+| `ota_manager_mark_valid()` | OTA sonrasi yeni firmware'i gecerli olarak isaretler      |
+
+**Dahili bilesenler:**
+- `esp_http_client` ile firmware indirme (chunk bazli)
+- `esp_ota_ops` API'si ile OTA partition'a yazma
+- Her %10'da bir ilerleme loglama
+- Basarili guncelleme sonrasi otomatik reboot
+- Rollback korumasi (gecersiz firmware'de otomatik geri donus)
 
 ### system_info (.h / .c) — Sistem Bilgisi
 
