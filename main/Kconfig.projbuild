@@ -70,28 +70,28 @@ menu "IOT Akamedi Custom Menu"
 
     menu "OTA Ayarlari"
 
-        config OTA_BUF_SIZE
-            int "OTA Buffer Size (byte)"
+        config OTA_CHUNK_SIZE
+            int "OTA Chunk Size (byte)"
             default 4096
-            range 1024 16384
+            range 1024 8192
             help
-                Firmware indirirken kullanilacak buffer boyutu.
-                Buyuk buffer daha hizli indirme saglar ancak daha fazla RAM kullanir.
+                MQTT uzerinden gelen firmware chunk boyutu.
+                Python istemci tarafindaki CHUNK_SIZE ile eslesmelidir.
 
-        config OTA_HTTP_TIMEOUT_MS
-            int "OTA HTTP Timeout (ms)"
-            default 10000
-            range 5000 60000
+        config OTA_MQTT_BUF_SIZE
+            int "MQTT Buffer Size for OTA (byte)"
+            default 4300
+            range 2048 8192
             help
-                Firmware sunucusuna HTTP baglanti zaman asimi (milisaniye).
+                MQTT alim/gonderim buffer boyutu.
+                En az (OTA_CHUNK_SIZE + 200) olmalidir (CRC32 + MQTT overhead).
 
         config OTA_TASK_STACK_SIZE
             int "OTA Task Stack Size"
             default 8192
             range 4096 16384
             help
-                OTA guncelleme task'inin stack boyutu.
-                HTTP + OTA islemleri icin en az 8192 onerilir.
+                OTA ile iliskili islemlerin stack boyutu.
 
     endmenu
 

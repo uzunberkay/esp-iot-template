@@ -1,9 +1,9 @@
-# ESP32 WiFi Station Projesi
+# ESP32 WiFi Station + MQTT OTA Projesi
 
 ESP-IDF v5.5.2 tabanli, moduler yapida bir WiFi STA (Station) uygulamasi.
-Cihaz belirlenen WiFi agina baglanir, IP adresini loglar,
-MQTT broker'a mesaj gonderir ve **MQTT uzerinden OTA (Over-The-Air)
-firmware guncellemesini** destekler.
+Cihaz belirlenen WiFi agina baglanir, MQTT broker'a mesaj gonderir ve
+**MQTT uzerinden chunk-bazli, handshake protokollu OTA firmware guncellemesini**
+destekler.
 
 ## Donanim
 
@@ -26,326 +26,193 @@ wifi_scanner/
 └── main/
     ├── CMakeLists.txt        # Component kaynak dosya listesi
     ├── Kconfig.projbuild     # Ozel menuconfig ayarlari
-    ├── main.c                # Uygulama giris noktasi (app_main)
-    ├── wifi_manager.h        # WiFi modulu public API
-    ├── wifi_manager.c        # WiFi modulu implementasyonu
-    ├── mqtt_manager.h        # MQTT modulu public API
-    ├── mqtt_manager.c        # MQTT modulu implementasyonu
-    ├── ota_manager.h         # OTA guncelleme modulu public API
-    ├── ota_manager.c         # OTA guncelleme modulu implementasyonu
-    ├── system_info.h         # Sistem bilgisi modulu public API
-    └── system_info.c         # Sistem bilgisi implementasyonu
+    ├── main.c                # Uygulama giris noktasi + OTA topic routing
+    ├── wifi_manager.h/.c     # WiFi STA baglanti yonetimi
+    ├── mqtt_manager.h/.c     # MQTT istemci yonetimi
+    ├── ota_manager.h/.c      # Chunk-bazli MQTT OTA modulu
+    └── system_info.h/.c      # Flash/RAM bilgisi loglama
 ```
 
 ## Moduller
 
-### main.c — Giris Noktasi
-
-Sadece `app_main()` fonksiyonunu icerir. Tum islevsellik alt modullere devredilmistir.
-Hicbir is mantigi (business logic) barindirmaz.
-
-### wifi_manager (.h / .c) — WiFi Baglanti Yoneticisi
-
-WiFi STA modunda bir aga baglanmayi yonetir.
+### wifi_manager — WiFi Baglanti Yoneticisi
 
 | Fonksiyon               | Gorev                                                |
 |--------------------------|------------------------------------------------------|
 | `wifi_manager_init()`    | NVS, TCP/IP stack, event loop, WiFi driver baslatir  |
 | `wifi_manager_connect()` | SSID+sifre ile aga baglanir, IP adresi loglar        |
 
-**Dahili bilesenler:**
-- `init_nvs()` — NVS flash baslatma (hata durumunda sil-ve-tekrar-dene)
-- `wifi_event_handler()` — WiFi ve IP olaylarini isleyen callback
-- FreeRTOS EventGroup ile senkronizasyon
-- Otomatik yeniden baglanti (retry) mekanizmasi
-
-### mqtt_manager (.h / .c) — MQTT Istemci Yoneticisi
-
-MQTT broker'a baglanti ve mesaj yayinlama (publish) islemlerini yonetir.
+### mqtt_manager — MQTT Istemci Yoneticisi
 
 | Fonksiyon                           | Gorev                                               |
 |-------------------------------------|-----------------------------------------------------|
 | `mqtt_manager_init()`               | MQTT istemcisini olusturur ve broker'a baglanir      |
-| `mqtt_manager_publish()`            | Belirtilen topic'e QoS 1 ile mesaj yayinlar          |
-| `mqtt_manager_subscribe()`          | Belirtilen topic'e abone olur                        |
-| `mqtt_manager_set_data_callback()`  | Gelen mesajlar icin callback fonksiyonu kaydeder     |
+| `mqtt_manager_publish()`            | Topic'e QoS 1 ile string mesaj yayinlar              |
+| `mqtt_manager_publish_bin()`        | Topic'e QoS 1 ile binary veri yayinlar               |
+| `mqtt_manager_subscribe()`          | Topic'e abone olur                                   |
+| `mqtt_manager_set_data_callback()`  | Gelen mesajlar icin callback kaydeder                |
 
-**Dahili bilesenler:**
-- `mqtt_event_handler()` — MQTT olaylarini (connect, disconnect, publish, data, error) isleyen callback
-- FreeRTOS EventGroup ile baglanti senkronizasyonu
-- 10 saniye baglanti zaman asimi
-- `mqtt_data_cb_t` callback mekanizmasi ile gelen mesajlari ust katmana iletme
-
-### ota_manager (.h / .c) — OTA Guncelleme Yoneticisi
-
-MQTT uzerinden tetiklenen kablosuz firmware guncellemesini yonetir.
+### ota_manager — Chunk-Bazli MQTT OTA Yoneticisi
 
 | Fonksiyon                  | Gorev                                                    |
 |----------------------------|----------------------------------------------------------|
-| `ota_manager_start()`      | Verilen URL'den firmware indirip OTA partition'a yazar    |
-| `ota_manager_mark_valid()` | OTA sonrasi yeni firmware'i gecerli olarak isaretler      |
+| `ota_manager_init()`       | OTA state machine'i baslatir, status callback kaydeder   |
+| `ota_handle_info()`        | Firmware bilgisi JSON'unu isler, OTA partition hazirlar   |
+| `ota_handle_chunk()`       | CRC32 dogrula, flash'a yaz, SHA-256 guncelle, ACK gonder |
+| `ota_handle_command()`     | verify/reboot/abort komutlarini isler                    |
+| `ota_manager_mark_valid()` | OTA sonrasi firmware'i gecerli isaretler (rollback)       |
 
-**Dahili bilesenler:**
-- `esp_http_client` ile firmware indirme (chunk bazli)
-- `esp_ota_ops` API'si ile OTA partition'a yazma
-- Her %10'da bir ilerleme loglama
-- Basarili guncelleme sonrasi otomatik reboot
-- Rollback korumasi (gecersiz firmware'de otomatik geri donus)
-
-### system_info (.h / .c) — Sistem Bilgisi
+### system_info — Sistem Bilgisi
 
 | Fonksiyon          | Gorev                                    |
 |--------------------|------------------------------------------|
 | `log_flash_info()` | Flash chip boyutunu MB cinsinden loglar  |
 | `log_ram_info()`   | Toplam ve bos RAM'i KB cinsinden loglar  |
 
-## Sistemin Calisma Sirasi (Detayli)
+## OTA Sistemi
 
-Asagida, cihaz acildigindan itibaren gerceklesen tum adimlarin sirasi verilmistir.
-
-### Adim 1 — Bootloader ve app_main Cagrisi
+### Mimari
 
 ```
-[Guc Acilir]
-    |
-    v
-[1. Asama Bootloader]  --> Flash'tan 2. asama bootloader'i yukler
-    |
-    v
-[2. Asama Bootloader]  --> Uygulama partition'ini dogrular, app image'i yukler
-    |
-    v
-[FreeRTOS Scheduler]   --> main task olusturulur
-    |
-    v
-[app_main()]           --> Uygulama kodu buradan baslar
+Python Client                    MQTT Broker                   ESP32
+    |                                |                            |
+    |-- info (JSON) ---------------→ |---------------------------→ |
+    |                                |                            | esp_ota_begin()
+    | ←-- "ready" ------------------|←----------------------------| 
+    |                                |                            |
+    |-- chunk/0 [CRC32+data] -----→ |---------------------------→ |
+    |                                |                            | CRC32 dogrula
+    |                                |                            | esp_ota_write()
+    |                                |                            | SHA-256 update
+    | ←-- "ack:0" ------------------|←----------------------------| 
+    |                                |                            |
+    |-- chunk/1 [CRC32+data] -----→ |---------------------------→ |
+    | ←-- "ack:1" ------------------|←----------------------------| 
+    |   ... (tum chunk'lar icin)     |                            |
+    |                                |                            |
+    |-- "verify" -----------------→ |---------------------------→ |
+    |                                |                            | esp_ota_end()
+    |                                |                            | SHA-256 karsilastir
+    | ←-- "success" ----------------|←----------------------------| 
+    |                                |                            |
+    |-- "reboot" -----------------→ |---------------------------→ |
+    |                                |                            | set_boot_partition()
+    |                                |                            | esp_restart()
 ```
 
-ESP32 acildiginda once bootloader calisir, ardindan FreeRTOS scheduler
-baslatilir ve `app_main()` fonksiyonu cagirilir.
+### MQTT Topic Yapisi
 
-### Adim 2 — wifi_manager_init()
+Device ID formati: `ESP32_AABBCCDDEEFF` (MAC adresinden turetilir)
 
-`app_main()` ilk olarak `wifi_manager_init()` fonksiyonunu cagirir.
-Bu fonksiyon sirasiyla su alt sistemleri baslatir:
+| Topic                            | Yon     | Icerik                                 |
+|----------------------------------|---------|----------------------------------------|
+| `ota/{device_id}/info`           | PC→ESP  | Firmware bilgisi (JSON)                |
+| `ota/{device_id}/chunk/{index}`  | PC→ESP  | [4B CRC32 LE] + [firmware data]        |
+| `ota/{device_id}/command`        | PC→ESP  | `verify`, `reboot`, `abort`            |
+| `ota/{device_id}/status`         | ESP→PC  | `ready`, `ack:N`, `nack:N`, `success`, `error:...` |
 
-```
-wifi_manager_init()
-    |
-    |-- [1] init_nvs()
-    |       |-- nvs_flash_init()
-    |       |-- Hata varsa: nvs_flash_erase() + nvs_flash_init()
-    |       '-- Sonuc: NVS hazir (WiFi kalibrasyon verisi burada saklanir)
-    |
-    |-- [2] xEventGroupCreate()
-    |       '-- Sonuc: WIFI_CONNECTED_BIT ve WIFI_FAIL_BIT icin EventGroup hazir
-    |
-    |-- [3] esp_netif_init()
-    |       '-- Sonuc: TCP/IP stack (LwIP) baslatildi
-    |
-    |-- [4] esp_event_loop_create_default()
-    |       '-- Sonuc: Sistem event loop'u hazir (WiFi ve IP olaylari icin)
-    |
-    |-- [5] esp_netif_create_default_wifi_sta()
-    |       '-- Sonuc: STA modu icin network interface olusturuldu
-    |
-    |-- [6] esp_wifi_init()
-    |       '-- Sonuc: WiFi driver baslatildi (varsayilan config ile)
-    |
-    |-- [7] esp_event_handler_instance_register() x2
-    |       |-- WIFI_EVENT (tum alt olaylar) --> wifi_event_handler
-    |       '-- IP_EVENT (GOT_IP)            --> wifi_event_handler
-    |
-    '-- return ESP_OK
+### Info JSON Formati
+
+```json
+{
+    "file_name": "wifi_scanner.bin",
+    "file_size": 524288,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "total_chunks": 128,
+    "chunk_size": 4096
+}
 ```
 
-### Adim 3 — wifi_manager_connect()
-
-`app_main()` ikinci olarak `wifi_manager_connect(SSID, PASSWORD)` cagirir.
-Bu fonksiyon aga baglanir ve IP alinana kadar bloklar.
+### Chunk Paket Formati
 
 ```
-wifi_manager_connect(ssid, password)
-    |
-    |-- [1] wifi_config_t yapisina SSID + sifre kopyalanir
-    |       '-- Guvenlik: WPA2-PSK minimum seviye
-    |
-    |-- [2] esp_wifi_set_mode(WIFI_MODE_STA)
-    |       '-- Sonuc: WiFi Station moduna gecildi
-    |
-    |-- [3] esp_wifi_set_config(WIFI_IF_STA, &wifi_config)
-    |       '-- Sonuc: SSID ve sifre WiFi driver'a yazildi
-    |
-    |-- [4] esp_wifi_start()
-    |       '-- Sonuc: WiFi donanimi baslatildi
-    |       '-- Bu noktada WIFI_EVENT_STA_START olayi tetiklenir
-    |
-    '-- [5] xEventGroupWaitBits(..., portMAX_DELAY)
-            '-- WIFI_CONNECTED_BIT veya WIFI_FAIL_BIT bekler (bloklayici)
+MQTT Payload: [CRC32_LE (4 byte)] [Firmware Data (N byte)]
+                  |                        |
+                  └── esp_crc32_le(data) ──┘
 ```
 
-### Adim 4 — Event Handler Akisi
+### Guvenlik Katmanlari
 
-`esp_wifi_start()` cagirildiginda WiFi donanimi baslar ve event sistemi
-uzerinden asagidaki olaylar sirasiyla olusur:
+| Katman                | Aciklama                                        |
+|-----------------------|-------------------------------------------------|
+| Per-chunk CRC32       | Her paketin transport butunlugu                 |
+| SHA-256 (toplam)      | Firmware'in kriptografik butunluk dogrulamasi    |
+| ACK/NACK handshake    | Kayip/bozuk paketlerin tespiti ve tekrar isteme  |
+| Sequence kontrolu     | Paket sirasinin dogru oldugu garanti edilir       |
+| Duplicate korumasi    | QoS 1 duplicate chunk'lar tekrar yazilmaz         |
+| esp_ota_end()         | ESP-IDF image header dogrulama                   |
+| Rollback              | Basarisiz firmware'de otomatik geri donus         |
 
-```
-[WIFI_EVENT_STA_START]
-    |
-    '--> wifi_event_handler()
-            |-- esp_wifi_connect() cagirilir
-            |
-            v
-    [Access Point ile baglanti denemesi]
-            |
-            +-- [BASARILI] -----> DHCP ile IP adresi alinir
-            |                         |
-            |                         v
-            |               [IP_EVENT_STA_GOT_IP]
-            |                         |
-            |                   wifi_event_handler()
-            |                         |-- IP adresi loglanir:
-            |                         |   "IP adresi alindi: 192.168.1.12"
-            |                         |-- s_retry_count = 0
-            |                         '-- xEventGroupSetBits(WIFI_CONNECTED_BIT)
-            |                                     |
-            |                                     v
-            |                         [xEventGroupWaitBits() geri doner]
-            |                                     |
-            |                                     v
-            |                         [wifi_manager_connect() --> ESP_OK]
-            |
-            '-- [BASARISIZ] ----> [WIFI_EVENT_STA_DISCONNECTED]
-                                        |
-                                  wifi_event_handler()
-                                        |
-                                  retry_count < max_retry?
-                                        |
-                                   +----+----+
-                                   |         |
-                                 [EVET]    [HAYIR]
-                                   |         |
-                          retry_count++   xEventGroupSetBits(WIFI_FAIL_BIT)
-                          esp_wifi_connect()      |
-                             (tekrar dene)        v
-                                        [wifi_manager_connect() --> ESP_FAIL]
-```
-
-### Adim 5 — MQTT Broker Baglantisi ve Mesaj Gonderimi
-
-WiFi baglantisi basarili olduysa, `app_main()` MQTT islemlerini baslatir:
+### State Machine
 
 ```
-app_main() devam ediyor (WiFi basarili)...
-    |
-    |-- mqtt_manager_init("mqtt://192.168.1.4:1883")
-    |       |
-    |       |-- [1] xEventGroupCreate()
-    |       |       '-- Sonuc: MQTT_CONNECTED_BIT icin EventGroup hazir
-    |       |
-    |       |-- [2] esp_mqtt_client_init(&mqtt_cfg)
-    |       |       '-- Sonuc: MQTT istemci nesnesi olusturuldu
-    |       |
-    |       |-- [3] esp_mqtt_client_register_event()
-    |       |       '-- Sonuc: mqtt_event_handler tum MQTT olaylarina baglandi
-    |       |
-    |       |-- [4] esp_mqtt_client_start()
-    |       |       '-- Sonuc: TCP baglantisi baslatildi
-    |       |       '-- Bu noktada MQTT_EVENT_CONNECTED olayi beklenir
-    |       |
-    |       '-- [5] xEventGroupWaitBits(..., 10 saniye timeout)
-    |               |
-    |               +-- [BASARILI] --> MQTT_CONNECTED_BIT set edildi
-    |               |                   '-- return ESP_OK
-    |               |
-    |               '-- [TIMEOUT]  --> 10 saniye icerisinde baglanamadi
-    |                                   '-- return ESP_FAIL
-    |
-    '-- mqtt_manager_publish("esp32/status", "Merhaba! ESP32 MQTT ...")
-            |
-            |-- esp_mqtt_client_publish(client, topic, data, 0, qos=1, retain=0)
-            |       '-- Mesaj broker'a QoS 1 ile gonderilir
-            |
-            '-- [MQTT_EVENT_PUBLISHED] --> mqtt_event_handler loglar:
-                    "Mesaj yayinlandi, msg_id=X"
+IDLE → (info) → PREPARING → (begin OK) → RECEIVING → (chunks+ACK)
+                                              ↓
+                                         (verify) → VERIFYING → (SHA OK) → COMPLETE → (reboot)
+                                              ↓                     ↓
+                                         (abort/timeout)       (error) → IDLE
 ```
 
-### Adim 6 — Sistem Bilgisi Loglama
+### Rollback Korumasi
 
-MQTT islemlerinden sonra `app_main()` sistem bilgilerini loglar:
+`mark_valid()` **MQTT basariyla baglandiktan sonra** cagrilir (app_main basinda degil).
+Boylece yeni firmware WiFi+MQTT'ye baglanamiyorsa valid isaretlenmez ve bir sonraki
+reboot'ta otomatik olarak eski firmware'e donulur.
 
-```
-app_main() devam ediyor...
-    |
-    |-- log_flash_info()
-    |       |-- esp_flash_get_size(NULL, &flash_size)
-    |       '-- Log: "Flash boyutu: 2 MB"
-    |
-    '-- log_ram_info()
-            |-- heap_caps_get_total_size(MALLOC_CAP_8BIT)
-            |-- heap_caps_get_free_size(MALLOC_CAP_8BIT)
-            '-- Log: "Toplam RAM: 298 KB, Bos RAM: 231 KB"
-```
+### Partition Tablosu (2MB Flash)
 
-### Adim 7 — app_main() Sona Erer
+| Partition  | Offset   | Boyut  | Aciklama              |
+|------------|----------|--------|-----------------------|
+| nvs        | 0x9000   | 16 KB  | Non-volatile storage  |
+| otadata    | 0xD000   | 8 KB   | OTA secim verisi      |
+| phy_init   | 0xF000   | 4 KB   | PHY kalibrasyon       |
+| ota_0      | 0x10000  | 960 KB | Uygulama slot 1       |
+| ota_1      | 0x100000 | 960 KB | Uygulama slot 2       |
 
-`app_main()` fonksiyonu return eder. Ancak bu, uygulamanin
-bittigini anlamina gelmez:
+## OTA Kullanimi
 
-- FreeRTOS scheduler calismaya devam eder.
-- WiFi baglantisi aktif kalir.
-- WiFi event handler arka planda dinlemeye devam eder.
-- MQTT istemcisi aktif kalir (broker ile keep-alive).
-- Baglanti koparsa, otomatik retry mekanizmasi tekrar devreye girer.
+### 1. Firmware Derle
 
-## Ornek Seri Cikti
-
-```
-I (430)  WIFI_MANAGER: NVS baslatildi.
-I (440)  WIFI_MANAGER: WiFi manager baslatildi.
-I (450)  WIFI_MANAGER: WiFi STA modu baslatildi, SSID: SUPERONLINE_Wi-Fi_3GSZ
-I (460)  WIFI_MANAGER: WiFi STA basladi, baglaniliyor...
-I (860)  wifi:dp: 1, bi: 102400, li: 3, ...
-I (900)  wifi:AP's beacon interval = 102400 us, DTIM period = 1
-I (2350) esp_netif_handlers: sta ip: 192.168.1.12, mask: 255.255.255.0, gw: 192.168.1.1
-I (2350) WIFI_MANAGER: IP adresi alindi: 192.168.1.12
-I (2350) WIFI_MANAGER: WiFi agina basariyla baglandi: SUPERONLINE_Wi-Fi_3GSZ
-I (2350) APP_MAIN: WiFi baglantisi basarili!
-I (2360) MQTT_MANAGER: MQTT istemci baslatildi, broker: mqtt://192.168.1.4:1883
-I (2450) MQTT_MANAGER: MQTT broker'a baglandi.
-I (2450) MQTT_MANAGER: MQTT broker'a basariyla baglandi: mqtt://192.168.1.4:1883
-I (2450) APP_MAIN: MQTT baglantisi basarili!
-I (2460) MQTT_MANAGER: Mesaj kuyruga alindi, topic: esp32/status, msg_id: 1
-I (2470) MQTT_MANAGER: Mesaj yayinlandi, msg_id=1
-E (2480) FLASH_INFO: Flash boyutu: 2 MB
-W (2480) RAM_INFO: Toplam RAM: 298 KB, Bos RAM: 231 KB
+```bash
+idf.py fullclean && idf.py build
 ```
 
-## Kconfig Ayarlari (menuconfig)
+### 2. Python OTA Istemcisini Baslat
 
-`idf.py menuconfig` ile asagidaki degerler degistirilebilir:
+```bash
+cd d:\ota
+pip install -r requirements.txt
+python main.py
+```
 
-| Ayar                      | Varsayilan                 | Aciklama                        |
-|---------------------------|----------------------------|---------------------------------|
-| `CONFIG_WIFI_SSID`        | `SUPERONLINE_Wi-Fi_3GSZ`  | Baglanilacak WiFi ag adi        |
-| `CONFIG_WIFI_PASSWORD`    | `QKNDyEzDh9tY`            | WiFi ag sifresi                 |
-| `CONFIG_WIFI_MAX_RETRY`   | `5`                        | Maksimum yeniden baglanti sayisi|
-| `CONFIG_MQTT_BROKER_URI`  | `mqtt://192.168.1.4:1883` | MQTT broker adresi              |
-| `CONFIG_MQTT_TOPIC`       | `esp32/status`             | Varsayilan MQTT topic           |
-| `CONFIG_NETWORK_TASK_PRIO`| `6`                        | Network task onceligi           |
-| `CONFIG_NETWORK_STACK_SIZE`| `2048`                    | Network task stack boyutu       |
+### 3. OTA Guncelleme Yap
+
+1. Python istemcide broker adresini ve portu girin, "Baglan" tiklayin
+2. Device ID olarak ESP32'nin MAC tabanli ID'sini girin (seri ciktida gorulur)
+3. `build/wifi_scanner.bin` dosyasini secin
+4. "OTA Baslat" tiklayin
+5. Ilerlemeyi takip edin, basarili olursa cihaz otomatik reboot yapar
+
+## Kconfig Ayarlari
+
+| Ayar                        | Varsayilan                 | Aciklama                        |
+|-----------------------------|----------------------------|---------------------------------|
+| `CONFIG_WIFI_SSID`          | `SUPERONLINE_Wi-Fi_3GSZ`  | WiFi ag adi                     |
+| `CONFIG_WIFI_PASSWORD`      | `QKNDyEzDh9tY`            | WiFi sifresi                    |
+| `CONFIG_WIFI_MAX_RETRY`     | `5`                        | Maks WiFi deneme sayisi         |
+| `CONFIG_MQTT_BROKER_URI`    | `mqtt://192.168.1.4:1883` | MQTT broker adresi              |
+| `CONFIG_OTA_CHUNK_SIZE`     | `4096`                     | OTA chunk boyutu (byte)         |
+| `CONFIG_OTA_MQTT_BUF_SIZE`  | `4300`                     | MQTT buffer boyutu              |
+| `CONFIG_OTA_TASK_STACK_SIZE` | `8192`                    | OTA task stack boyutu           |
 
 ## Derleme ve Yukleme
 
 ```bash
-# ESP-IDF ortamini aktif et
 . $IDF_PATH/export.sh          # Linux/macOS
 . $IDF_PATH/export.ps1         # Windows PowerShell
 
-# Derle
 idf.py build
-
-# Flash'a yaz ve seri monitoru ac
 idf.py -p COM5 flash monitor
 ```
 

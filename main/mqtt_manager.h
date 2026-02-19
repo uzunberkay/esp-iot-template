@@ -55,6 +55,22 @@ esp_err_t mqtt_manager_init(const char *broker_uri);
 esp_err_t mqtt_manager_publish(const char *topic, const char *data);
 
 /**
+ * @brief Belirtilen topic'e binary veri yayinlar (publish).
+ *
+ * QoS 1 seviyesinde mesaj gonderir. String olmayan (binary)
+ * veriler icin kullanilir (ornegin OTA status mesajlari).
+ *
+ * @param[in] topic Mesajin yayinlanacagi MQTT topic'i.
+ * @param[in] data  Gonderilecek veri.
+ * @param[in] len   Veri uzunlugu (byte).
+ *
+ * @return
+ *      - ESP_OK:   Mesaj basariyla kuyruga alindi.
+ *      - ESP_FAIL: Mesaj gonderilemedi.
+ */
+esp_err_t mqtt_manager_publish_bin(const char *topic, const void *data, int len);
+
+/**
  * @brief Belirtilen topic'e abone olur (subscribe).
  *
  * QoS 1 seviyesinde subscribe yapar.

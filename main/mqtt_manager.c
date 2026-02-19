@@ -72,17 +72,31 @@ static void mqtt_event_handler(void *handler_args,
         ESP_LOGI(TAG, "Topic'e abone olundu, msg_id=%d", event->msg_id);
         break;
 
-    case MQTT_EVENT_DATA:
-        ESP_LOGI(TAG, "Mesaj alindi!");
-        ESP_LOGI(TAG, "  Topic : %.*s", event->topic_len, event->topic);
-        ESP_LOGI(TAG, "  Len   : %d", event->data_len);
-        ESP_LOGI(TAG, "  Data  : %.*s", event->data_len, event->data);
+    case MQTT_EVENT_DATA: {
+        bool is_binary = false;
+        for (int i = 0; i <= event->topic_len - 7; i++) {
+            if (memcmp(event->topic + i, "/chunk/", 7) == 0) {
+                is_binary = true;
+                break;
+            }
+        }
+
+        if (is_binary) {
+            ESP_LOGI(TAG, "Chunk alindi: %.*s (%d byte)",
+                     event->topic_len, event->topic, event->data_len);
+        } else {
+            ESP_LOGI(TAG, "Mesaj alindi!");
+            ESP_LOGI(TAG, "  Topic : %.*s", event->topic_len, event->topic);
+            ESP_LOGI(TAG, "  Len   : %d", event->data_len);
+            ESP_LOGI(TAG, "  Data  : %.*s", event->data_len, event->data);
+        }
 
         if (s_data_callback) {
             s_data_callback(event->topic, event->topic_len,
                             event->data, event->data_len);
         }
         break;
+    }
 
     case MQTT_EVENT_ERROR:
         ESP_LOGE(TAG, "MQTT hatasi olustu.");
@@ -108,6 +122,8 @@ esp_err_t mqtt_manager_init(const char *broker_uri)
 
     esp_mqtt_client_config_t mqtt_cfg = {
         .broker.address.uri = broker_uri,
+        .buffer.size = CONFIG_OTA_MQTT_BUF_SIZE,
+        .buffer.out_size = CONFIG_OTA_MQTT_BUF_SIZE,
     };
 
     s_mqtt_client = esp_mqtt_client_init(&mqtt_cfg);
@@ -180,6 +196,26 @@ esp_err_t mqtt_manager_subscribe(const char *topic)
     }
 
     ESP_LOGI(TAG, "Subscribe kuyruga alindi, topic: %s, msg_id: %d", topic, msg_id);
+    return ESP_OK;
+}
+
+/**
+ * @brief Belirtilen topic'e binary veri yayinlar.
+ * @see mqtt_manager.h dosyasindaki detayli aciklama.
+ */
+esp_err_t mqtt_manager_publish_bin(const char *topic, const void *data, int len)
+{
+    if (s_mqtt_client == NULL) {
+        ESP_LOGE(TAG, "MQTT istemci baslatilmamis!");
+        return ESP_FAIL;
+    }
+
+    int msg_id = esp_mqtt_client_publish(s_mqtt_client, topic, data, len, 1, 0);
+    if (msg_id < 0) {
+        ESP_LOGE(TAG, "Mesaj gonderilemedi, topic: %s", topic);
+        return ESP_FAIL;
+    }
+
     return ESP_OK;
 }
 
