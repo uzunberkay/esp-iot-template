@@ -15,6 +15,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 
+extern const uint8_t ca_cert_start[] asm("_binary_ca_crt_start");
+extern const uint8_t ca_cert_end[]   asm("_binary_ca_crt_end");
+
 /** @brief Log mesajlari icin kullanilan etiket. */
 static const char *TAG = "MQTT_MANAGER";
 
@@ -126,21 +129,28 @@ esp_err_t mqtt_manager_init(const char *broker_uri)
         .buffer.out_size = CONFIG_OTA_MQTT_BUF_SIZE,
     };
 
+    /* TLS: URI "mqtts://" ile basliyorsa CA sertifikasini kullan */
+    if (strncmp(broker_uri, "mqtts://", 8) == 0) {
+        mqtt_cfg.broker.verification.certificate = (const char *)ca_cert_start;
+        ESP_LOGI(TAG, "TLS etkin — CA sertifikasi yuklendi.");
+    }
+
+    /* Kimlik dogrulama */
+    mqtt_cfg.credentials.username = CONFIG_MQTT_USERNAME;
+    mqtt_cfg.credentials.authentication.password = CONFIG_MQTT_PASSWORD;
+
     s_mqtt_client = esp_mqtt_client_init(&mqtt_cfg);
     if (s_mqtt_client == NULL) {
         ESP_LOGE(TAG, "MQTT istemci olusturulamadi!");
         return ESP_FAIL;
     }
 
-    /* Event handler kaydini yap */
     ESP_ERROR_CHECK(esp_mqtt_client_register_event(
         s_mqtt_client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL));
 
-    /* MQTT istemcisini baslat */
     ESP_ERROR_CHECK(esp_mqtt_client_start(s_mqtt_client));
     ESP_LOGI(TAG, "MQTT istemci baslatildi, broker: %s", broker_uri);
 
-    /* Baglanti sonucunu bekle (maks 10 saniye) */
     EventBits_t bits = xEventGroupWaitBits(
         s_mqtt_event_group,
         MQTT_CONNECTED_BIT | MQTT_FAIL_BIT,

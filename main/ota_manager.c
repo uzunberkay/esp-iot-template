@@ -21,6 +21,7 @@
 #include "esp_rom_crc.h"
 #include "cJSON.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/md.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -39,6 +40,7 @@ typedef struct {
     int                  total_chunks;
     int                  chunk_size;
     char                 expected_sha256[65];
+    char                 expected_signature[65];
 
     /* OTA flash islem handle'lari */
     const esp_partition_t *update_partition;
@@ -174,7 +176,25 @@ void ota_handle_info(const char *data, int data_len)
         ESP_LOGW(TAG, "SHA-256 bilgisi yok, butunluk kontrolu atlanacak.");
     }
 
+    /* HMAC-SHA256 imza (opsiyonel) */
+    cJSON *j_sig = cJSON_GetObjectItem(root, "signature");
+    if (cJSON_IsString(j_sig) && strlen(j_sig->valuestring) == 64) {
+        strncpy(s_ota.expected_signature, j_sig->valuestring, 64);
+        s_ota.expected_signature[64] = '\0';
+        ESP_LOGI(TAG, "Firmware imzasi alindi: %.16s...", s_ota.expected_signature);
+    } else {
+        s_ota.expected_signature[0] = '\0';
+    }
+
     cJSON_Delete(root);
+
+    /* Signing key tanimliysa imzasiz firmware'i hemen reddet */
+    if (s_ota.expected_signature[0] == '\0' && CONFIG_OTA_SIGNING_KEY[0] != '\0') {
+        ESP_LOGE(TAG, "Firmware imzasiz! Signing key tanimli, OTA reddedildi.");
+        s_ota.state = OTA_STATE_IDLE;
+        send_status("error:unsigned_firmware");
+        return;
+    }
 
     ESP_LOGI(TAG, "Firmware bilgisi: size=%d, chunks=%d, chunk_size=%d",
              s_ota.file_size, s_ota.total_chunks, s_ota.chunk_size);
@@ -361,6 +381,44 @@ void ota_handle_command(const char *cmd, int cmd_len)
             }
 
             ESP_LOGI(TAG, "SHA-256 dogrulama basarili.");
+
+            /* HMAC-SHA256 imza dogrulama */
+            if (s_ota.expected_signature[0] != '\0') {
+                const char *key = CONFIG_OTA_SIGNING_KEY;
+                if (key[0] == '\0') {
+                    ESP_LOGW(TAG, "Signing key bos, imza dogrulanamaz!");
+                    s_ota.state = OTA_STATE_IDLE;
+                    send_status("error:no_signing_key");
+                    return;
+                }
+
+                uint8_t hmac_out[32];
+                mbedtls_md_hmac(
+                    mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                    (const uint8_t *)key, strlen(key),
+                    (const uint8_t *)computed_hex, 64,
+                    hmac_out
+                );
+
+                char hmac_hex[65];
+                for (int i = 0; i < 32; i++) {
+                    sprintf(hmac_hex + (i * 2), "%02x", hmac_out[i]);
+                }
+                hmac_hex[64] = '\0';
+
+                ESP_LOGI(TAG, "HMAC hesaplanan: %.16s...", hmac_hex);
+                ESP_LOGI(TAG, "HMAC beklenen:   %.16s...", s_ota.expected_signature);
+
+                if (strcmp(hmac_hex, s_ota.expected_signature) != 0) {
+                    ESP_LOGE(TAG, "HMAC-SHA256 imza UYUMSUZ! Sahte firmware olabilir.");
+                    s_ota.state = OTA_STATE_IDLE;
+                    send_status("error:signature_mismatch");
+                    return;
+                }
+
+                ESP_LOGI(TAG, "HMAC-SHA256 imza dogrulama basarili.");
+            }
+
         } else {
             mbedtls_sha256_free(&s_ota.sha256_ctx);
             ESP_LOGW(TAG, "SHA-256 beklenen hash yok, atlanıyor.");

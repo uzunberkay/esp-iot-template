@@ -22,6 +22,7 @@
 #include "wifi_manager.h"
 #include "mqtt_manager.h"
 #include "ota_manager.h"
+#include "crypto_utils.h"
 #include "system_info.h"
 
 static const char *TAG = "APP_MAIN";
@@ -44,6 +45,19 @@ static char s_ota_status_topic[64];
  */
 static void ota_status_publish(const char *status_msg)
 {
+    if (crypto_is_enabled()) {
+        uint8_t enc_buf[128 + CRYPTO_OVERHEAD];
+        size_t enc_len = 0;
+        size_t msg_len = strlen(status_msg);
+
+        if (crypto_encrypt((const uint8_t *)status_msg, msg_len,
+                           enc_buf, &enc_len) == ESP_OK) {
+            mqtt_manager_publish_bin(s_ota_status_topic, enc_buf, (int)enc_len);
+            ESP_LOGI(NET_TAG, "OTA status (sifreli) -> %s", status_msg);
+            return;
+        }
+    }
+
     mqtt_manager_publish(s_ota_status_topic, status_msg);
     ESP_LOGI(NET_TAG, "OTA status -> %s", status_msg);
 }
@@ -58,6 +72,9 @@ static void ota_status_publish(const char *status_msg)
  *   ESP32:{MAC}/ota/chunk/N   -> ota_handle_chunk(N, ...)
  *   ESP32:{MAC}/ota/command   -> ota_handle_command()
  */
+/** @brief OTA chunk decrypt buffer (CHUNK_SIZE + CRC32 + CRYPTO_OVERHEAD). */
+static uint8_t s_decrypt_buf[CONFIG_OTA_CHUNK_SIZE + 4 + CRYPTO_OVERHEAD + 64];
+
 static void mqtt_data_handler(const char *topic, int topic_len,
                                const char *data, int data_len)
 {
@@ -67,12 +84,31 @@ static void mqtt_data_handler(const char *topic, int topic_len,
         return;
     }
 
+    /* Sifreleme aktifse gelen payload'i coz */
+    const char *payload = data;
+    int payload_len = data_len;
+
+    if (crypto_is_enabled() && data_len > (int)CRYPTO_OVERHEAD) {
+        size_t dec_len = 0;
+        esp_err_t dec_ret = crypto_decrypt(
+            (const uint8_t *)data, data_len, s_decrypt_buf, &dec_len);
+        if (dec_ret == ESP_OK) {
+            payload = (const char *)s_decrypt_buf;
+            payload_len = (int)dec_len;
+            ESP_LOGD(NET_TAG, "OTA mesaji cozuldu (%d -> %d byte)",
+                     data_len, payload_len);
+        } else {
+            ESP_LOGE(NET_TAG, "OTA mesaji cozulemedi! (sahte/bozuk?)");
+            return;
+        }
+    }
+
     /* Prefix sonrasi kalan kisim: "info", "chunk/N", "command" */
     const char *suffix = topic + s_ota_prefix_len;
     int suffix_len = topic_len - s_ota_prefix_len;
 
     if (suffix_len == 4 && strncmp(suffix, "info", 4) == 0) {
-        ota_handle_info(data, data_len);
+        ota_handle_info(payload, payload_len);
 
     } else if (suffix_len > 6 && strncmp(suffix, "chunk/", 6) == 0) {
         /* Chunk index'i parse et */
@@ -86,10 +122,10 @@ static void mqtt_data_handler(const char *topic, int topic_len,
         idx_buf[idx_str_len] = '\0';
 
         int chunk_index = atoi(idx_buf);
-        ota_handle_chunk(chunk_index, (const uint8_t *)data, data_len);
+        ota_handle_chunk(chunk_index, (const uint8_t *)payload, payload_len);
 
     } else if (suffix_len == 7 && strncmp(suffix, "command", 7) == 0) {
-        ota_handle_command(data, data_len);
+        ota_handle_command(payload, payload_len);
     }
 }
 
@@ -136,6 +172,9 @@ static void network_task(void *pvParameter)
     }
     ESP_LOGI(NET_TAG, "MQTT baglantisi basarili.");
 
+    /* 2.5) Uygulama seviyesi sifreleme (AES-128-GCM) */
+    crypto_init(CONFIG_MQTT_ENCRYPTION_KEY);
+
     /* 3) Rollback korumasi: MQTT basarili olduktan sonra mark_valid */
     ota_manager_mark_valid();
 
@@ -145,6 +184,11 @@ static void network_task(void *pvParameter)
 
     /* 5) OTA topic'lerine subscribe ol */
     char sub_topic[80];
+
+    snprintf(sub_topic, sizeof(sub_topic), "%s/command", s_device_base);
+    mqtt_manager_subscribe(sub_topic);
+    ESP_LOGI(NET_TAG, "OTA subscribe -> %s", sub_topic);
+
 
     snprintf(sub_topic, sizeof(sub_topic), "%s/ota/info", s_device_base);
     mqtt_manager_subscribe(sub_topic);
@@ -161,7 +205,7 @@ static void network_task(void *pvParameter)
     /* 6) Sonsuz dongu: periyodik telemetri mesaji */
     while (true) {
         msg_counter++;
-        snprintf(msg_buf, sizeof(msg_buf), "ESP32 mesaj #%d", msg_counter);
+        snprintf(msg_buf, sizeof(msg_buf), "ESP32 mesaj MUTFAKTA #%d", msg_counter);
 
         esp_err_t pub_ret = mqtt_manager_publish(status_topic, msg_buf);
         if (pub_ret == ESP_OK) {
@@ -169,12 +213,12 @@ static void network_task(void *pvParameter)
         } else {
             fail_count++;
         }
-        ESP_LOGW("NET_TAG","oldu mu simdi görücezz");
+
         ESP_LOGI(NET_TAG,
                  "[%d] toplam=%d | basarili=%d | basarisiz=%d",
                  msg_counter, msg_counter, success_count, fail_count);
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
 

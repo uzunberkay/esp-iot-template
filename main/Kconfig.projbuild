@@ -39,15 +39,17 @@ menu "IOT Akamedi Custom Menu"
 
     config WIFI_SSID
         string "WiFi SSID"
-        default "SUPERONLINE_Wi-Fi_3GSZ"
+        default "my_wifi_ssid"
         help
             Baglanilacak WiFi aginin SSID'si.
+            Gercek degeri menuconfig ile ayarlayin.
 
     config WIFI_PASSWORD
         string "WiFi Password"
-        default "QKNDyEzDh9tY"
+        default "my_wifi_password"
         help
             Baglanilacak WiFi aginin sifresi.
+            Gercek degeri menuconfig ile ayarlayin.
 
     config WIFI_MAX_RETRY
         int "WiFi Max Retry"
@@ -58,15 +60,40 @@ menu "IOT Akamedi Custom Menu"
 
     config MQTT_BROKER_URI
         string "MQTT Broker URI"
-        default "mqtt://192.168.1.4:1883"
+        default "mqtts://BROKER_IP:8883"
         help
-            MQTT broker adresi (ornek: mqtt://IP:PORT).
+            MQTT broker adresi.
+            TLS icin: mqtts://IP:8883
+            Plaintext icin: mqtt://IP:1883
+            Gercek degeri menuconfig ile ayarlayin.
+
+    config MQTT_USERNAME
+        string "MQTT Username"
+        default "mqtt_user"
+        help
+            MQTT broker kimlik dogrulama kullanici adi.
+            Gercek degeri menuconfig ile ayarlayin.
+
+    config MQTT_PASSWORD
+        string "MQTT Password"
+        default "mqtt_password"
+        help
+            MQTT broker kimlik dogrulama sifresi.
+            Gercek degeri menuconfig ile ayarlayin.
 
     config MQTT_TOPIC
         string "MQTT Topic"
         default "esp32/status"
         help
             Mesajlarin yayinlanacagi varsayilan MQTT topic.
+
+    config MQTT_ENCRYPTION_KEY
+        string "MQTT Payload Encryption Key"
+        default ""
+        help
+            AES-128-GCM mesaj sifreleme parolasi.
+            Bos birakilirsaniz sifreleme devre disi kalir.
+            Alici tarafta ayni anahtar kullanilmalidir.
 
     menu "OTA Ayarlari"
 
@@ -92,6 +119,15 @@ menu "IOT Akamedi Custom Menu"
             range 4096 16384
             help
                 OTA ile iliskili islemlerin stack boyutu.
+
+        config OTA_SIGNING_KEY
+            string "OTA Firmware Signing Key"
+            default ""
+            help
+                HMAC-SHA256 firmware imza dogrulama anahtari.
+                Bos birakilirsaniz imza kontrolu devre disi kalir.
+                Python istemcideki signing key ile ayni olmalidir.
+                Gercek degeri menuconfig ile ayarlayin.
 
     endmenu
 

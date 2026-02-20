@@ -76,3 +76,9 @@ Desktop.ini
 *.workspace # General workspace files, can be from various tools
 *.suo       # Visual Studio Solution User Options
 *.sln.docstates # Visual Studio
+
+# TLS/SSL private keys — ASLA commit etmeyin
+certs/*.key
+
+# Server sertifikasi (ESP32 build'i icin gerekli degil)
+certs/server.crt
