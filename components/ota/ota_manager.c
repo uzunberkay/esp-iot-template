@@ -1,17 +1,12 @@
 /**
  * @file ota_manager.c
  * @brief MQTT chunk-bazli OTA guncelleme modulu implementasyonu.
- *
- * Python OTA istemcisinden MQTT uzerinden gelen firmware chunk'larini
- * CRC32 ile dogrulayarak OTA partition'a yazar. Tum chunk'lar
- * alindiktan sonra SHA-256 ile butunluk kontrolu yapar.
- *
- * Protokol:
- *   info JSON -> "ready" -> chunk (CRC32+data) -> "ack:N" -> ... -> "verify" -> "success" -> "reboot"
  */
 
 #include "ota_manager.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -27,36 +22,24 @@
 
 static const char *TAG = "OTA_MANAGER";
 
-/** @brief CRC32 header boyutu (her chunk payload'inin basinda). */
 #define CRC32_HEADER_SIZE 4
 
-/** @brief OTA oturum bilgilerini tutan dahili yapi. */
 typedef struct {
     ota_state_t          state;
     ota_status_cb_t      status_cb;
-
-    /* Firmware meta bilgileri (info JSON'dan parse edilir) */
     int                  file_size;
     int                  total_chunks;
     int                  chunk_size;
     char                 expected_sha256[65];
     char                 expected_signature[65];
-
-    /* OTA flash islem handle'lari */
     const esp_partition_t *update_partition;
     esp_ota_handle_t     ota_handle;
-
-    /* Chunk takip */
     int                  next_expected_chunk;
     int                  bytes_written;
-
-    /* SHA-256 incremental hesaplama */
     mbedtls_sha256_context sha256_ctx;
 } ota_session_t;
 
 static ota_session_t s_ota;
-
-/* ── Yardimci fonksiyonlar ─────────────────────────────────── */
 
 static void send_status(const char *fmt, ...)
 {
@@ -84,8 +67,6 @@ static void ota_abort_session(const char *reason)
     s_ota.state = OTA_STATE_IDLE;
     send_status("error:%s", reason);
 }
-
-/* ── Public API ────────────────────────────────────────────── */
 
 esp_err_t ota_manager_init(ota_status_cb_t status_cb)
 {
@@ -115,15 +96,13 @@ void ota_manager_mark_valid(void)
     }
 
     ESP_LOGI(TAG, "Aktif partition: %s (addr=0x%lx, size=0x%lx)",
-             running->label, running->address, running->size);
+             running->label, (unsigned long)running->address, (unsigned long)running->size);
 }
 
 ota_state_t ota_manager_get_state(void)
 {
     return s_ota.state;
 }
-
-/* ── Info Handler ──────────────────────────────────────────── */
 
 void ota_handle_info(const char *data, int data_len)
 {
@@ -135,7 +114,6 @@ void ota_handle_info(const char *data, int data_len)
 
     s_ota.state = OTA_STATE_PREPARING;
 
-    /* JSON parse */
     char *json_str = malloc(data_len + 1);
     if (json_str == NULL) {
         ota_abort_session("malloc_fail");
@@ -167,7 +145,6 @@ void ota_handle_info(const char *data, int data_len)
     s_ota.total_chunks = j_chunks->valueint;
     s_ota.chunk_size   = j_csz->valueint;
 
-    /* SHA-256 opsiyonel (geriye donuk uyumluluk icin) */
     if (cJSON_IsString(j_sha) && strlen(j_sha->valuestring) == 64) {
         strncpy(s_ota.expected_sha256, j_sha->valuestring, 64);
         s_ota.expected_sha256[64] = '\0';
@@ -176,7 +153,6 @@ void ota_handle_info(const char *data, int data_len)
         ESP_LOGW(TAG, "SHA-256 bilgisi yok, butunluk kontrolu atlanacak.");
     }
 
-    /* HMAC-SHA256 imza (opsiyonel) */
     cJSON *j_sig = cJSON_GetObjectItem(root, "signature");
     if (cJSON_IsString(j_sig) && strlen(j_sig->valuestring) == 64) {
         strncpy(s_ota.expected_signature, j_sig->valuestring, 64);
@@ -188,7 +164,6 @@ void ota_handle_info(const char *data, int data_len)
 
     cJSON_Delete(root);
 
-    /* Signing key tanimliysa imzasiz firmware'i hemen reddet */
     if (s_ota.expected_signature[0] == '\0' && CONFIG_OTA_SIGNING_KEY[0] != '\0') {
         ESP_LOGE(TAG, "Firmware imzasiz! Signing key tanimli, OTA reddedildi.");
         s_ota.state = OTA_STATE_IDLE;
@@ -203,7 +178,6 @@ void ota_handle_info(const char *data, int data_len)
         ESP_LOGI(TAG, "Beklenen SHA-256: %.16s...", s_ota.expected_sha256);
     }
 
-    /* OTA partition bul */
     s_ota.update_partition = esp_ota_get_next_update_partition(NULL);
     if (s_ota.update_partition == NULL) {
         ota_abort_session("no_ota_partition");
@@ -212,15 +186,14 @@ void ota_handle_info(const char *data, int data_len)
 
     ESP_LOGI(TAG, "Hedef partition: %s (addr=0x%lx, size=0x%lx)",
              s_ota.update_partition->label,
-             s_ota.update_partition->address,
-             s_ota.update_partition->size);
+             (unsigned long)s_ota.update_partition->address,
+             (unsigned long)s_ota.update_partition->size);
 
     if (s_ota.file_size > (int)s_ota.update_partition->size) {
         ota_abort_session("firmware_too_large");
         return;
     }
 
-    /* OTA begin */
     esp_err_t err = esp_ota_begin(s_ota.update_partition,
                                   OTA_WITH_SEQUENTIAL_WRITES,
                                   &s_ota.ota_handle);
@@ -231,7 +204,6 @@ void ota_handle_info(const char *data, int data_len)
         return;
     }
 
-    /* SHA-256 context baslatma */
     mbedtls_sha256_init(&s_ota.sha256_ctx);
     mbedtls_sha256_starts(&s_ota.sha256_ctx, 0);
 
@@ -243,8 +215,6 @@ void ota_handle_info(const char *data, int data_len)
     send_status("ready");
 }
 
-/* ── Chunk Handler ─────────────────────────────────────────── */
-
 void ota_handle_chunk(int chunk_index, const uint8_t *data, int data_len)
 {
     if (s_ota.state != OTA_STATE_RECEIVING) {
@@ -252,21 +222,18 @@ void ota_handle_chunk(int chunk_index, const uint8_t *data, int data_len)
         return;
     }
 
-    /* Minimum boyut kontrolu: 4 byte CRC + en az 1 byte data */
     if (data_len <= CRC32_HEADER_SIZE) {
         ESP_LOGE(TAG, "Chunk %d: payload cok kisa (%d byte)", chunk_index, data_len);
         send_status("nack:%d", chunk_index);
         return;
     }
 
-    /* Duplicate chunk kontrolu (QoS 1 tekrarlayabilir) */
     if (chunk_index < s_ota.next_expected_chunk) {
         ESP_LOGW(TAG, "Chunk %d: zaten alindi, ACK tekrarlaniyor.", chunk_index);
         send_status("ack:%d", chunk_index);
         return;
     }
 
-    /* Sequence kontrolu */
     if (chunk_index != s_ota.next_expected_chunk) {
         ESP_LOGE(TAG, "Chunk sirasi hatasi! Beklenen=%d, gelen=%d",
                  s_ota.next_expected_chunk, chunk_index);
@@ -274,7 +241,6 @@ void ota_handle_chunk(int chunk_index, const uint8_t *data, int data_len)
         return;
     }
 
-    /* CRC32 dogrulama */
     uint32_t received_crc;
     memcpy(&received_crc, data, CRC32_HEADER_SIZE);
 
@@ -290,7 +256,6 @@ void ota_handle_chunk(int chunk_index, const uint8_t *data, int data_len)
         return;
     }
 
-    /* Flash'a yaz */
     esp_err_t err = esp_ota_write(s_ota.ota_handle, fw_data, fw_data_len);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_write hatasi: %s", esp_err_to_name(err));
@@ -298,13 +263,11 @@ void ota_handle_chunk(int chunk_index, const uint8_t *data, int data_len)
         return;
     }
 
-    /* SHA-256 guncelle */
     mbedtls_sha256_update(&s_ota.sha256_ctx, fw_data, fw_data_len);
 
     s_ota.bytes_written += fw_data_len;
     s_ota.next_expected_chunk++;
 
-    /* Her %10'da bir ilerleme logla */
     if (s_ota.file_size > 0) {
         int progress = (int)((int64_t)s_ota.bytes_written * 100 / s_ota.file_size);
         int prev_progress = (int)((int64_t)(s_ota.bytes_written - fw_data_len) * 100 / s_ota.file_size);
@@ -318,11 +281,8 @@ void ota_handle_chunk(int chunk_index, const uint8_t *data, int data_len)
     send_status("ack:%d", chunk_index);
 }
 
-/* ── Command Handler ───────────────────────────────────────── */
-
 void ota_handle_command(const char *cmd, int cmd_len)
 {
-    /* Null-terminate icin kopyala */
     char cmd_buf[32];
     int len = cmd_len < (int)(sizeof(cmd_buf) - 1) ? cmd_len : (int)(sizeof(cmd_buf) - 1);
     memcpy(cmd_buf, cmd, len);
@@ -330,7 +290,6 @@ void ota_handle_command(const char *cmd, int cmd_len)
 
     ESP_LOGI(TAG, "Komut alindi: %s", cmd_buf);
 
-    /* ── VERIFY ── */
     if (strcmp(cmd_buf, "verify") == 0) {
         if (s_ota.state != OTA_STATE_RECEIVING) {
             ESP_LOGW(TAG, "Verify reddedildi, state=%d", s_ota.state);
@@ -348,7 +307,6 @@ void ota_handle_command(const char *cmd, int cmd_len)
         s_ota.state = OTA_STATE_VERIFYING;
         ESP_LOGI(TAG, "Dogrulama basliyor... (%d byte yazildi)", s_ota.bytes_written);
 
-        /* esp_ota_end: image header dogrulamasi */
         esp_err_t err = esp_ota_end(s_ota.ota_handle);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_ota_end hatasi: %s", esp_err_to_name(err));
@@ -358,7 +316,6 @@ void ota_handle_command(const char *cmd, int cmd_len)
             return;
         }
 
-        /* SHA-256 butunluk kontrolu */
         if (s_ota.expected_sha256[0] != '\0') {
             uint8_t hash[32];
             mbedtls_sha256_finish(&s_ota.sha256_ctx, hash);
@@ -382,7 +339,6 @@ void ota_handle_command(const char *cmd, int cmd_len)
 
             ESP_LOGI(TAG, "SHA-256 dogrulama basarili.");
 
-            /* HMAC-SHA256 imza dogrulama */
             if (s_ota.expected_signature[0] != '\0') {
                 const char *key = CONFIG_OTA_SIGNING_KEY;
                 if (key[0] == '\0') {
@@ -430,7 +386,6 @@ void ota_handle_command(const char *cmd, int cmd_len)
         return;
     }
 
-    /* ── REBOOT ── */
     if (strcmp(cmd_buf, "reboot") == 0) {
         if (s_ota.state != OTA_STATE_COMPLETE) {
             ESP_LOGW(TAG, "Reboot reddedildi, state=%d", s_ota.state);
@@ -452,7 +407,6 @@ void ota_handle_command(const char *cmd, int cmd_len)
         return;
     }
 
-    /* ── ABORT ── */
     if (strcmp(cmd_buf, "abort") == 0) {
         if (s_ota.state == OTA_STATE_IDLE) {
             ESP_LOGW(TAG, "OTA zaten IDLE durumunda.");

@@ -1,13 +1,11 @@
 /**
  * @file mqtt_manager.c
  * @brief MQTT istemci yonetim modulu implementasyonu.
- *
- * ESP-IDF esp_mqtt kutuphanesi ile MQTT broker'a baglanti,
- * event handling ve mesaj yayinlama (publish) islemlerini icerir.
  */
 
 #include "mqtt_manager.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -18,38 +16,15 @@
 extern const uint8_t ca_cert_start[] asm("_binary_ca_crt_start");
 extern const uint8_t ca_cert_end[]   asm("_binary_ca_crt_end");
 
-/** @brief Log mesajlari icin kullanilan etiket. */
 static const char *TAG = "MQTT_MANAGER";
 
-/** @brief MQTT broker'a basariyla baglandi. */
 #define MQTT_CONNECTED_BIT BIT0
-
-/** @brief MQTT baglantisi basarisiz oldu. */
 #define MQTT_FAIL_BIT      BIT1
 
-/** @brief Baglanti durumu sinyalleri icin FreeRTOS Event Group. */
 static EventGroupHandle_t s_mqtt_event_group;
-
-/** @brief MQTT istemci handle'i (publish islemleri icin saklanir). */
 static esp_mqtt_client_handle_t s_mqtt_client = NULL;
-
-/** @brief Kullanici tarafindan kaydedilen veri callback'i. */
 static mqtt_data_cb_t s_data_callback = NULL;
 
-/**
- * @brief MQTT olaylarini isleyen event handler.
- *
- * Asagidaki olaylari yakalar ve isler:
- * - @c MQTT_EVENT_CONNECTED: Broker'a baglanildiginda sinyal gonderir.
- * - @c MQTT_EVENT_DISCONNECTED: Baglanti kopmasini loglar.
- * - @c MQTT_EVENT_ERROR: Hata durumlarini loglar.
- * - @c MQTT_EVENT_PUBLISHED: Mesaj basariyla yayinlandiginda loglar.
- *
- * @param[in] handler_args Kullanici verisi (kullanilmiyor).
- * @param[in] base         Olay tabani (MQTT_EVENTS).
- * @param[in] event_id     Olay kimlik numarasi.
- * @param[in] event_data   MQTT olayina ozel veri yapisi isaretcisi.
- */
 static void mqtt_event_handler(void *handler_args,
                                esp_event_base_t base,
                                int32_t event_id,
@@ -115,10 +90,6 @@ static void mqtt_event_handler(void *handler_args,
     }
 }
 
-/**
- * @brief MQTT istemcisini baslatir ve broker'a baglanir.
- * @see mqtt_manager.h dosyasindaki detayli aciklama.
- */
 esp_err_t mqtt_manager_init(const char *broker_uri)
 {
     s_mqtt_event_group = xEventGroupCreate();
@@ -129,13 +100,11 @@ esp_err_t mqtt_manager_init(const char *broker_uri)
         .buffer.out_size = CONFIG_OTA_MQTT_BUF_SIZE,
     };
 
-    /* TLS: URI "mqtts://" ile basliyorsa CA sertifikasini kullan */
     if (strncmp(broker_uri, "mqtts://", 8) == 0) {
         mqtt_cfg.broker.verification.certificate = (const char *)ca_cert_start;
         ESP_LOGI(TAG, "TLS etkin — CA sertifikasi yuklendi.");
     }
 
-    /* Kimlik dogrulama */
     mqtt_cfg.credentials.username = CONFIG_MQTT_USERNAME;
     mqtt_cfg.credentials.authentication.password = CONFIG_MQTT_PASSWORD;
 
@@ -167,10 +136,6 @@ esp_err_t mqtt_manager_init(const char *broker_uri)
     return ESP_FAIL;
 }
 
-/**
- * @brief Belirtilen topic'e bir MQTT mesaji yayinlar.
- * @see mqtt_manager.h dosyasindaki detayli aciklama.
- */
 esp_err_t mqtt_manager_publish(const char *topic, const char *data)
 {
     if (s_mqtt_client == NULL) {
@@ -188,10 +153,6 @@ esp_err_t mqtt_manager_publish(const char *topic, const char *data)
     return ESP_OK;
 }
 
-/**
- * @brief Belirtilen topic'e abone olur (subscribe).
- * @see mqtt_manager.h dosyasindaki detayli aciklama.
- */
 esp_err_t mqtt_manager_subscribe(const char *topic)
 {
     if (s_mqtt_client == NULL) {
@@ -209,10 +170,6 @@ esp_err_t mqtt_manager_subscribe(const char *topic)
     return ESP_OK;
 }
 
-/**
- * @brief Belirtilen topic'e binary veri yayinlar.
- * @see mqtt_manager.h dosyasindaki detayli aciklama.
- */
 esp_err_t mqtt_manager_publish_bin(const char *topic, const void *data, int len)
 {
     if (s_mqtt_client == NULL) {
@@ -229,10 +186,6 @@ esp_err_t mqtt_manager_publish_bin(const char *topic, const void *data, int len)
     return ESP_OK;
 }
 
-/**
- * @brief Gelen MQTT mesajlari icin callback kaydeder.
- * @see mqtt_manager.h dosyasindaki detayli aciklama.
- */
 void mqtt_manager_set_data_callback(mqtt_data_cb_t callback)
 {
     s_data_callback = callback;

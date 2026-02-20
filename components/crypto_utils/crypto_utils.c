@@ -1,9 +1,6 @@
 /**
  * @file crypto_utils.c
  * @brief AES-128-GCM sifreleme modulu implementasyonu.
- *
- * mbedtls GCM API'si kullanarak mesaj sifreleme/cozme islemleri yapar.
- * Her sifreleme isleminde rastgele IV uretilir (replay koruması).
  */
 
 #include "crypto_utils.h"
