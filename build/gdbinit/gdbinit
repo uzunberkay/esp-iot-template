@@ -1,0 +1,2 @@
+source D:/esp_idf/esp-iot-template/build/gdbinit/symbols
+source D:/esp_idf/esp-iot-template/build/gdbinit/connect

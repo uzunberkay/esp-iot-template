@@ -1,0 +1,7 @@
+source "C:/Users/Berkay/esp/v5.5.2/esp-idf/components/bootloader/Kconfig.projbuild"
+source "C:/Users/Berkay/esp/v5.5.2/esp-idf/components/esp_app_format/Kconfig.projbuild"
+source "C:/Users/Berkay/esp/v5.5.2/esp-idf/components/esp_rom/Kconfig.projbuild"
+source "C:/Users/Berkay/esp/v5.5.2/esp-idf/components/esptool_py/Kconfig.projbuild"
+source "C:/Users/Berkay/esp/v5.5.2/esp-idf/components/partition_table/Kconfig.projbuild"
+source "D:/esp_idf/esp-iot-template/main/Kconfig.projbuild"
+source "D:/esp_idf/esp-iot-template/components/app_runner/Kconfig.projbuild"
